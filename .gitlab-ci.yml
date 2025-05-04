@@ -1,0 +1,5 @@
+# Ни в коем случае нельзя редактировать!
+include:
+  - project: "kata-go/go-autotests"
+    file: "/pipelines/autograde.yml"
+    ref: main
