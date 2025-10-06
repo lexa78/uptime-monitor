@@ -28,4 +28,4 @@
 
 14. Что такое метрика "Four Golden Signals" в SRE? Перечислите их.
 
-15. Почему важно исключать health check endpoints из логов и метрик?
+15. Почему endpoint /metrics обычно выводят из цепочки HTTP-middleware и как это сделать корректно?
