@@ -56,7 +56,7 @@ func HandleMonitors(storage *storage.Storage) http.HandlerFunc {
 
 			isValid = mon.Validate()
 			if !isValid {
-				http.Error(w, "Necessary fields are empty", http.StatusBadRequest)
+				http.Error(w, "Necessary fields are not valid", http.StatusBadRequest)
 				return
 			}
 
