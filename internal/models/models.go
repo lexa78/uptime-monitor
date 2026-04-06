@@ -52,5 +52,5 @@ func (m *Monitor) Validate() bool {
 
 	isValidUrl := validateUrl(m.Url)
 
-	return true && isValidUrl
+	return isValidUrl
 }
