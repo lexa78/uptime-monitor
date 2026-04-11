@@ -320,15 +320,24 @@ func Run(ctx context.Context, stop context.CancelFunc) {
 		}
 	}()
 
-	// перехват ctrl+C и вызов функции cancel контекста
-	// todo разобраться, почему событие не ловится, stop() не вызывается, приходится 2 раза нажимать ctrl+C
-	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() == tcell.KeyCtrlC {
-			stop()
-			return nil // поглощаем событие, чтобы tview не дергался
-		}
-		return event
-	})
+	//// перехват ctrl+C и вызов функции cancel контекста
+	//// todo разобраться, почему событие не ловится, stop() не вызывается, приходится 2 раза нажимать ctrl+C
+	//app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+	//	if event.Key() == tcell.KeyCtrlC {
+	//		stop()
+	//		return nil // поглощаем событие, чтобы tview не дергался
+	//	}
+	//	return event
+	//})
+	// пока такой костыль
+	ctxForCatchOsSign, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	go func() {
+		<-ctxForCatchOsSign.Done()
+		stop()
+		return
+	}()
 
 	//переключение фокуса по окнам
 	table.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
