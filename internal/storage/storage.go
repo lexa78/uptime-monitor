@@ -6,7 +6,11 @@ import (
 	"uptime-monitor/internal/models"
 )
 
-var MonitorNotFoundError = errors.New("monitor not found")
+var (
+	MonitorNotFoundError = errors.New("monitor not found")
+	mainStorage          *Storage
+	once                 sync.Once
+)
 
 type Storage struct {
 	mu       sync.RWMutex
@@ -14,16 +18,24 @@ type Storage struct {
 	lastId   int
 }
 
+func NewStorage() *Storage {
+	once.Do(func() {
+		mainStorage = &Storage{
+			monitors: make(map[int]*models.Monitor),
+		}
+	})
+
+	return mainStorage
+}
+
+func ResetMainStorage() {
+	mainStorage = nil
+}
+
 func (s *Storage) GetMonitorsMap() map[int]*models.Monitor {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.monitors
-}
-
-func NewStorage() *Storage {
-	return &Storage{
-		monitors: make(map[int]*models.Monitor),
-	}
 }
 
 func (s *Storage) GetMonitorsAmount() int {
@@ -51,6 +63,18 @@ func (s *Storage) GetAll() []*models.Monitor {
 	return monitors
 }
 
+func (s *Storage) GetSnapshotsOfAll() []*models.Monitor {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	monitors := make([]*models.Monitor, 0, len(s.monitors))
+	for _, m := range s.monitors {
+		cp := m.Snapshot()
+		monitors = append(monitors, cp)
+	}
+
+	return monitors
+}
+
 func (s *Storage) GetById(id int) (*models.Monitor, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -60,6 +84,15 @@ func (s *Storage) GetById(id int) (*models.Monitor, error) {
 	}
 
 	return monitor, nil
+}
+
+func (s *Storage) GetSnapshotById(id int) (*models.Monitor, error) {
+	monitor, err := s.GetById(id)
+	if err != nil {
+		return nil, err
+	}
+
+	return monitor.Snapshot(), nil
 }
 
 func (s *Storage) Delete(id int) {

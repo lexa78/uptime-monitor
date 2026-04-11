@@ -21,8 +21,12 @@ import (
 )
 
 func TestCreateMonitor(t *testing.T) {
-	ts, mainStorage := createServer("/monitors")
-	defer ts.Close()
+	ts := createServer("/monitors")
+	mainStorage := storage.NewStorage()
+	defer func() {
+		ts.Close()
+		storage.ResetMainStorage()
+	}()
 
 	testCases := []struct {
 		name        string
@@ -105,6 +109,7 @@ func TestCreateMonitor(t *testing.T) {
 
 func TestRaceWhenCreate(t *testing.T) {
 	s := storage.NewStorage()
+	defer storage.ResetMainStorage()
 
 	fillStorage(s, 100)
 
@@ -113,6 +118,7 @@ func TestRaceWhenCreate(t *testing.T) {
 
 func TestStorage(t *testing.T) {
 	s := storage.NewStorage()
+	defer storage.ResetMainStorage()
 
 	fillStorage(s, 10)
 
@@ -136,8 +142,12 @@ func TestStorage(t *testing.T) {
 }
 
 func TestGetMonitors(t *testing.T) {
-	ts, mainStorage := createServer("/monitors")
-	defer ts.Close()
+	ts := createServer("/monitors")
+	mainStorage := storage.NewStorage()
+	defer func() {
+		ts.Close()
+		storage.ResetMainStorage()
+	}()
 
 	fillStorage(mainStorage, 5)
 
@@ -170,8 +180,12 @@ func TestGetMonitors(t *testing.T) {
 }
 
 func TestGetMonitorByID(t *testing.T) {
-	ts, mainStorage := createServer("/monitors/")
-	defer ts.Close()
+	ts := createServer("/monitors/")
+	mainStorage := storage.NewStorage()
+	defer func() {
+		ts.Close()
+		storage.ResetMainStorage()
+	}()
 
 	for i := range 5 {
 		idx := i + 1
@@ -211,8 +225,12 @@ func TestGetMonitorByID(t *testing.T) {
 }
 
 func TestDeleteMonitor(t *testing.T) {
-	ts, mainStorage := createServer("/monitors/")
-	defer ts.Close()
+	ts := createServer("/monitors/")
+	mainStorage := storage.NewStorage()
+	defer func() {
+		ts.Close()
+		storage.ResetMainStorage()
+	}()
 
 	fillStorage(mainStorage, 8)
 
@@ -240,6 +258,7 @@ func TestDeleteMonitor(t *testing.T) {
 func TestRaceWhenDelete(t *testing.T) {
 	var wg sync.WaitGroup
 	s := storage.NewStorage()
+	defer storage.ResetMainStorage()
 
 	fillStorage(s, 100)
 	assert.Equal(t, 100, s.GetMonitorsAmount())
@@ -260,17 +279,16 @@ func TestRaceWhenDelete(t *testing.T) {
 	assert.Equal(t, 100, mon.Id)
 }
 
-func createServer(path string) (*httptest.Server, *storage.Storage) {
-	mainStorage := storage.NewStorage()
+func createServer(path string) *httptest.Server {
 	mux := http.NewServeMux()
 
 	if path == "/monitors" {
-		mux.HandleFunc(path, handlers.HandleMonitors(mainStorage))
+		mux.HandleFunc(path, handlers.HandleMonitors)
 	} else {
-		mux.HandleFunc(path, handlers.HandleMonitorByID(mainStorage))
+		mux.HandleFunc(path, handlers.HandleMonitorByID)
 	}
 
-	return httptest.NewServer(mux), mainStorage
+	return httptest.NewServer(mux)
 }
 
 func fillStorage(s *storage.Storage, monAmount int) {
