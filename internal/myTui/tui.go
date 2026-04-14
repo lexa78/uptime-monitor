@@ -25,6 +25,8 @@ var (
 	loggerOnce     sync.Once
 	appOnce        sync.Once
 	proxyLogger    = &SwitchableWriter{}
+	wg             sync.WaitGroup
+	doneCh         = make(chan struct{})
 )
 
 func NewApp() *tview.Application {
@@ -77,7 +79,8 @@ func NewLogWriter() *ChannelWriter {
 	return &ChannelWriter{ch: logCh}
 }
 
-func Run(ctx context.Context, stop context.CancelFunc) {
+func Run(mainChan chan struct{}) {
+	allLogsReadCh := make(chan struct{})
 	app := NewApp()
 
 	mainStorage := storage.NewStorage()
@@ -271,7 +274,9 @@ func Run(ctx context.Context, stop context.CancelFunc) {
 	//todo сделать модалку для Delete монитора
 
 	// чтение логов из канала и запись их в textView
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		for log := range logCh {
 			var (
 				color string
@@ -300,10 +305,14 @@ func Run(ctx context.Context, stop context.CancelFunc) {
 
 			logs.ScrollToEnd() //прокручиваем вниз после добавления текста
 		}
+		slog.Info("Logs are read")
+		close(allLogsReadCh)
 	}()
 
 	// Обновление таблицы раз в секунду
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 
@@ -314,7 +323,8 @@ func Run(ctx context.Context, stop context.CancelFunc) {
 					updateTable()
 				})
 
-			case <-ctx.Done(): // Остановка по контексту
+			case <-allLogsReadCh: // Остановка по завершению логов
+				slog.Info("Refresh is stopped")
 				return
 			}
 		}
@@ -335,7 +345,7 @@ func Run(ctx context.Context, stop context.CancelFunc) {
 
 	go func() {
 		<-ctxForCatchOsSign.Done()
-		stop()
+		close(mainChan)
 		return
 	}()
 
@@ -382,6 +392,16 @@ func Shutdown() {
 
 	// закрываем канал с логами (останавливается горутина чтения логов)
 	close(logCh)
+	go func() {
+		wg.Wait()
+		close(doneCh)
+	}()
+	select {
+	case <-doneCh:
+		slog.Info("All logs have been read in TUI.")
+	case <-time.After(2 * time.Second):
+		slog.Info("Logs have not been read in TUI within 2 seconds.")
+	}
 
 	// останавливаем TUI
 	app.Stop()

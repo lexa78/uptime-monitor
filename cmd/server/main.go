@@ -15,6 +15,8 @@ import (
 	"uptime-monitor/internal/worker"
 )
 
+var wgOfScheduler sync.WaitGroup
+
 type mainServer struct {
 	port   string
 	server *http.Server
@@ -53,15 +55,21 @@ type scheduler struct{}
 
 func (s scheduler) start(stopSchedulerCh chan struct{}) {
 	slog.Info("Starting scheduler")
+	wgOfScheduler.Add(1)
 	go func() {
+		defer wgOfScheduler.Done()
 		worker.NewScheduler().Run(stopSchedulerCh)
 	}()
 	slog.Info("Starting worker pool")
+	wgOfScheduler.Add(1)
 	go func() {
+		defer wgOfScheduler.Done()
 		worker.Pool()
 	}()
 	slog.Info("Starting result handler")
+	wgOfScheduler.Add(1)
 	go func() {
+		defer wgOfScheduler.Done()
 		worker.ResultHandler()
 	}()
 }
@@ -69,14 +77,16 @@ func (s scheduler) start(stopSchedulerCh chan struct{}) {
 func (s scheduler) stop(stopSchedulerCh chan struct{}) {
 	slog.Info("  → Stopping Scheduler and worker pool...")
 	close(stopSchedulerCh)
+	wgOfScheduler.Wait()
+	time.Sleep(100 * time.Millisecond) //чтобы порядок логов был правильным в консоли
 }
 
 type tui struct{}
 
-func (t tui) start(ctx context.Context, stop context.CancelFunc) {
+func (t tui) start(signalFromTuiCh chan struct{}) {
 	slog.Info("Starting TUI")
 	go func() {
-		myTui.Run(ctx, stop)
+		myTui.Run(signalFromTuiCh)
 	}()
 }
 func (t tui) stop() error {
@@ -95,10 +105,10 @@ type app struct {
 	errorsCounter int
 }
 
-func (a *app) start(ctx context.Context, stop context.CancelFunc, stopSchedulerCh chan struct{}) {
+func (a *app) start(stopSchedulerCh, signalFromTuiCh chan struct{}) {
 	a.server.start()
 	a.sch.start(stopSchedulerCh)
-	a.mainTiu.start(ctx, stop)
+	a.mainTiu.start(signalFromTuiCh)
 }
 
 func (a *app) stop(ctx context.Context, stopSchedulerCh chan struct{}) {
@@ -129,6 +139,7 @@ func (a *app) stop(ctx context.Context, stopSchedulerCh chan struct{}) {
 }
 
 func main() {
+	signalFromTuiCh := make(chan struct{})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -166,12 +177,17 @@ func main() {
 	}
 
 	stopSchedulerCh := make(chan struct{})
-	mainApp.start(ctx, stop, stopSchedulerCh)
+	mainApp.start(stopSchedulerCh, signalFromTuiCh)
 
-	// Ждем сигнал завершения
-	sig := <-ctx.Done()
-	slog.Warn("Got system signal", "signal", sig)
-	slog.Warn("Starting graceful shutdown...")
+	// Ждем сигнал завершения либо от системы, либо от TUI
+	select {
+	case sig := <-ctx.Done():
+		slog.Warn("Got system signal", "signal", sig)
+		slog.Warn("Starting graceful shutdown...")
+
+	case <-signalFromTuiCh:
+		slog.Info("Got signal from tui")
+	}
 
 	// Создаем контекст с таймаутом для shutdown
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 30*time.Second)
