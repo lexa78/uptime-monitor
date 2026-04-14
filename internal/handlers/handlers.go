@@ -5,29 +5,24 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
-	"strings"
-	"uptime-monitor/internal/models"
+	"uptime-monitor/internal/services"
 	"uptime-monitor/internal/storage"
-	"uptime-monitor/internal/worker"
 )
 
 func HandleMonitors(w http.ResponseWriter, r *http.Request) {
 	mainStorage := storage.NewStorage()
+	apiService := services.NewApiService()
 	switch r.Method {
 	case http.MethodGet:
-		allMonitors := mainStorage.GetAll()
-		result := make([]models.MonitorNoHistory, len(allMonitors))
-		for i, m := range allMonitors {
-			result[i] = models.MonitorNoHistory{Monitor: m}
-		}
-		jsonData, err := json.Marshal(result)
+		monitors, err := apiService.GetMonitorsWithoutHistory(mainStorage)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
 		}
+
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, err = w.Write(jsonData)
+		_, err = w.Write(monitors)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -43,6 +38,7 @@ func HandleMonitors(w http.ResponseWriter, r *http.Request) {
 			err = Body.Close()
 			if err != nil {
 				http.Error(w, "Close of body error", http.StatusInternalServerError)
+				return
 			}
 		}(r.Body)
 
@@ -52,57 +48,46 @@ func HandleMonitors(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		mon := models.Monitor{
-			Status:    models.ActiveStatus,
-			ItHistory: make([]*models.History, 0, models.MaxHistoryRec),
-		}
-		err = json.Unmarshal(requestBody, &mon)
+		mon, err := apiService.GetMonitorFromRequestBodyAndValidate(requestBody)
 		if err != nil {
-			http.Error(w, "Unmarshal json error", http.StatusBadRequest)
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 
-		isValid = mon.Validate()
-		if !isValid {
-			http.Error(w, "Necessary fields are not valid", http.StatusBadRequest)
-			return
-		}
+		apiService.AddMonitorToStorageAndScheduler(mainStorage, mon)
 
-		mainStorage.AddMonitor(&mon)
-		worker.NewScheduler().AddMonitor(&mon)
-
-		jsonData, err := json.Marshal(models.MonitorNoHistory{
-			Monitor: &mon,
-			History: nil,
-		})
+		addedMonitor, err := apiService.MarshalAddedMonitor(mon)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_, err = w.Write(jsonData)
+		_, err = w.Write(addedMonitor)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
 		}
 
 	default:
+		w.Header().Set("Allow", "GET, POST, OPTIONS")
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }
 
 func HandleMonitorByID(w http.ResponseWriter, r *http.Request) {
 	mainStorage := storage.NewStorage()
+	apiService := services.NewApiService()
 	switch r.Method {
 	case http.MethodGet:
-		parts := strings.Split(r.URL.Path, "/")
-		idAsStr := parts[len(parts)-1]
-		id, err := strconv.Atoi(idAsStr)
+		id, err := apiService.GetMonitorIdFromPath(r)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 
-		monitor, err := mainStorage.GetSnapshotById(id)
+		monitor, err := apiService.GetMonitorFromStorageById(mainStorage, id)
 		if err != nil {
 			if errors.Is(err, storage.MonitorNotFoundError) {
 				http.Error(w, err.Error(), http.StatusNotFound)
@@ -112,24 +97,19 @@ func HandleMonitorByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		jsonData, err := json.Marshal(monitor)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, err = w.Write(monitor)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, err = w.Write(jsonData)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-		}
 
 	case http.MethodDelete:
-		parts := strings.Split(r.URL.Path, "/")
-		idAsStr := parts[len(parts)-1]
-		id, err := strconv.Atoi(idAsStr)
+		id, err := apiService.GetMonitorIdFromPath(r)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 
 		monitor, err := mainStorage.GetById(id)
@@ -146,6 +126,7 @@ func HandleMonitorByID(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 
 	default:
+		w.Header().Set("Allow", "GET, DELETE, OPTIONS")
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }

@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -88,7 +87,7 @@ func (s *Scheduler) AddMonitor(monitor *models.Monitor) {
 	s.monitors = append(s.monitors, &mon)
 }
 
-func (s *Scheduler) Run(ctx context.Context) {
+func (s *Scheduler) Run(stopSchedulerCh chan struct{}) {
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
 
@@ -112,9 +111,10 @@ func (s *Scheduler) Run(ctx context.Context) {
 				}
 			}
 
-		case <-ctx.Done(): // Остановка по контексту
+		case <-stopSchedulerCh: // Остановка по контексту
 			// закрываем канал jobsCh
 			close(jobsCh)
+			slog.Info("  → Scheduler is stopped.")
 			return
 		}
 	}
@@ -175,6 +175,7 @@ func Pool() {
 		wg.Wait()
 		// когда закроется канал jobsCh, все работы вычитаются и после последней работы закрываем resCh
 		close(resCh)
+		slog.Info("  → Worker pool stopped.")
 	}()
 }
 
@@ -196,10 +197,9 @@ func ResultHandler() {
 				ReceivedSiteErr: res.siteErr,
 			}
 
-			go func(mon *models.Monitor, history *models.History) {
-				mon.UpdateMonitorAfterCheck(currentHistory)
-			}(monitor, currentHistory)
+			monitor.UpdateMonitorAfterCheck(currentHistory)
 		}
+		slog.Info("  → Result handler is stopped.")
 	}()
 }
 

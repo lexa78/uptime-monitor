@@ -51,10 +51,10 @@ func (s mainServer) stop(ctx context.Context) error {
 
 type scheduler struct{}
 
-func (s scheduler) start(ctx context.Context) {
+func (s scheduler) start(stopSchedulerCh chan struct{}) {
 	slog.Info("Starting scheduler")
 	go func() {
-		worker.NewScheduler().Run(ctx)
+		worker.NewScheduler().Run(stopSchedulerCh)
 	}()
 	slog.Info("Starting worker pool")
 	go func() {
@@ -64,6 +64,11 @@ func (s scheduler) start(ctx context.Context) {
 	go func() {
 		worker.ResultHandler()
 	}()
+}
+
+func (s scheduler) stop(stopSchedulerCh chan struct{}) {
+	slog.Info("  → Stopping Scheduler and worker pool...")
+	close(stopSchedulerCh)
 }
 
 type tui struct{}
@@ -90,13 +95,13 @@ type app struct {
 	errorsCounter int
 }
 
-func (a *app) start(ctx context.Context, stop context.CancelFunc) {
+func (a *app) start(ctx context.Context, stop context.CancelFunc, stopSchedulerCh chan struct{}) {
 	a.server.start()
-	a.sch.start(ctx)
+	a.sch.start(stopSchedulerCh)
 	a.mainTiu.start(ctx, stop)
 }
 
-func (a *app) stop(ctx context.Context) {
+func (a *app) stop(ctx context.Context, stopSchedulerCh chan struct{}) {
 	var err error
 	slog.Info("🛑 Starting to stop application...")
 
@@ -112,12 +117,15 @@ func (a *app) stop(ctx context.Context) {
 		a.mu.Lock()
 		a.errorsCounter++
 		a.mu.Unlock()
+		slog.Info("  → HTTP server is stopped.")
 	}
 
 	// Ждем завершения активных задач
-	//scheduler остановит ticker и закроет jobCh по сигналу контекста
+	//в scheduler в select сработает информация от канала stopSchedulerCh
+	//scheduler закроет jobCh и остановит ticker
 	//worker pool увидит, что jobCh закрыт, вычитает его и закроет канал resCh
 	//response handler увидит, что resCh закрыт, проверит все что осталось и закончит работу
+	a.sch.stop(stopSchedulerCh)
 }
 
 func main() {
@@ -157,7 +165,8 @@ func main() {
 		mainTiu: tui{},
 	}
 
-	mainApp.start(ctx, stop)
+	stopSchedulerCh := make(chan struct{})
+	mainApp.start(ctx, stop, stopSchedulerCh)
 
 	// Ждем сигнал завершения
 	sig := <-ctx.Done()
@@ -171,7 +180,7 @@ func main() {
 	// переключаем логгер на Stdout
 	proxyLogger.SetTarget(os.Stdout)
 
-	mainApp.stop(shutdownCtx)
+	mainApp.stop(shutdownCtx, stopSchedulerCh)
 	if mainApp.errorsCounter > 0 {
 		slog.Warn("Graceful shutdown failed", "errors amount", mainApp.errorsCounter)
 	} else {

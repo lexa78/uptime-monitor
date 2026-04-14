@@ -118,7 +118,7 @@ func (m *Monitor) Snapshot() *Monitor {
 		cp.ItHistory = make([]*History, len(m.ItHistory))
 		copy(cp.ItHistory, m.ItHistory)
 	} else {
-		cp.ItHistory = []*History{}
+		cp.ItHistory = []*History(nil)
 	}
 
 	return cp

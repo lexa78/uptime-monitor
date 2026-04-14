@@ -29,13 +29,20 @@ func NewStorage() *Storage {
 }
 
 func ResetMainStorage() {
+	once = sync.Once{}
 	mainStorage = nil
 }
 
 func (s *Storage) GetMonitorsMap() map[int]*models.Monitor {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.monitors
+	result := make(map[int]*models.Monitor, len(s.monitors))
+	for k, v := range s.monitors {
+		snapshot := v.Snapshot()
+		result[k] = snapshot
+	}
+
+	return result
 }
 
 func (s *Storage) GetMonitorsAmount() int {
