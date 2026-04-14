@@ -1,7 +1,6 @@
 package myTui
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -214,9 +213,10 @@ func Run(mainChan chan struct{}) {
 	// Добавляем grid на страницы
 	pages.AddPage("main", grid, true, true)
 
+	form := tview.NewForm()
 	// Функция создания формы добавления монитора
 	showAddForm := func(addMonitorUrl string) {
-		form := tview.NewForm()
+		form.Clear(true) // Удаляет все поля и кнопки перед созданием новых
 		form.SetBorder(true).SetTitle(" Add New Monitor ").SetRect(0, 0, 50, 10)
 
 		// Поля ввода
@@ -330,51 +330,35 @@ func Run(mainChan chan struct{}) {
 		}
 	}()
 
-	//// перехват ctrl+C и вызов функции cancel контекста
-	//// todo разобраться, почему событие не ловится, stop() не вызывается, приходится 2 раза нажимать ctrl+C
-	//app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-	//	if event.Key() == tcell.KeyCtrlC {
-	//		stop()
-	//		return nil // поглощаем событие, чтобы tview не дергался
-	//	}
-	//	return event
-	//})
-	// пока такой костыль
-	ctxForCatchOsSign, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	go func() {
-		<-ctxForCatchOsSign.Done()
-		close(mainChan)
-		return
-	}()
-
-	//переключение фокуса по окнам
-	table.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() == tcell.KeyTab {
-			// с таблицы на логи
-			app.SetFocus(logs)
-			return nil // Останавливаем дальнейшую обработку
-		}
-		return event
-	})
-
-	logs.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() == tcell.KeyTab {
-			// с логов на таблицу
-			app.SetFocus(table)
-			return nil // Останавливаем дальнейшую обработку
-		}
-		return event
-	})
-
-	// Назначаем горячую клавишу "+" для открытия окошка с добавлением монитора
+	// перехват нажатия клавиш "+", tab и ctrl+C
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Rune() == '+' {
+		switch {
+		case event.Rune() == '+':
 			showAddForm(addMonitorUrl)
 			return nil
+
+		case event.Key() == tcell.KeyTab || event.Key() == tcell.KeyBacktab:
+			// Проверяем, на чем сейчас фокус
+			currentFocus := app.GetFocus()
+			// Если где-то на форме, то принудительно ставим его на первый input
+			if isInsideForm(currentFocus) {
+				form.InputHandler()(event, nil)
+				return nil // Поглощаем событие, чтобы оно не улетело в логи/таблицу
+			} else if currentFocus == table {
+				app.SetFocus(logs)
+			} else if currentFocus == logs {
+				app.SetFocus(table)
+			}
+			return nil
+
+		case event.Key() == tcell.KeyCtrlC:
+			proxyLogger = GetProxyLogger()
+			proxyLogger.SetTarget(os.Stdout)
+			close(mainChan)
+			return nil
+		default:
+			return event
 		}
-		return event
 	})
 
 	// запускаем
@@ -387,8 +371,23 @@ func colorize(text, color string) string {
 	return fmt.Sprintf("[%s]%s[white]", color, text)
 }
 
+func isInsideForm(p tview.Primitive) bool {
+	switch p.(type) {
+	// Проверяем, принадлежит ли этот элемент форме.
+	case *tview.InputField, *tview.TextArea, *tview.Button, *tview.DropDown, *tview.Checkbox:
+		return true
+	}
+	return false
+}
+
 func Shutdown() {
 	app := NewApp()
+
+	app.Stop()
+	//т.к. до остановки app логи будут в его буфере, то 2 нижние лога не напишутся в консоли,
+	//если их написать в main, потому пишу их тут
+	slog.Info("🛑 Starting to stop application...")
+	slog.Info("  → Stopping TUI...")
 
 	// закрываем канал с логами (останавливается горутина чтения логов)
 	close(logCh)

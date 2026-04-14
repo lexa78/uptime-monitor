@@ -90,7 +90,6 @@ func (t tui) start(signalFromTuiCh chan struct{}) {
 	}()
 }
 func (t tui) stop() error {
-	slog.Info("  → Stopping TUI...")
 	myTui.Shutdown()
 
 	return nil
@@ -113,7 +112,6 @@ func (a *app) start(stopSchedulerCh, signalFromTuiCh chan struct{}) {
 
 func (a *app) stop(ctx context.Context, stopSchedulerCh chan struct{}) {
 	var err error
-	slog.Info("🛑 Starting to stop application...")
 
 	// Выключаем tui, ожидаем, пока он допишет текущий лог, переключаем вывод логов в StdOut
 	if err = a.mainTiu.stop(); err != nil {
@@ -127,8 +125,8 @@ func (a *app) stop(ctx context.Context, stopSchedulerCh chan struct{}) {
 		a.mu.Lock()
 		a.errorsCounter++
 		a.mu.Unlock()
-		slog.Info("  → HTTP server is stopped.")
 	}
+	slog.Info("  → HTTP server is stopped.")
 
 	// Ждем завершения активных задач
 	//в scheduler в select сработает информация от канала stopSchedulerCh
@@ -192,9 +190,6 @@ func main() {
 	// Создаем контекст с таймаутом для shutdown
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancelShutdown()
-
-	// переключаем логгер на Stdout
-	proxyLogger.SetTarget(os.Stdout)
 
 	mainApp.stop(shutdownCtx, stopSchedulerCh)
 	if mainApp.errorsCounter > 0 {
