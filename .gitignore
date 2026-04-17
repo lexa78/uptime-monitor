@@ -1,1 +1,9 @@
-.idea/ 
+.idea/
+./images
+./reviews
+./*
+!.gitignore
+!go.mod
+!go.sum
+!pool.png
+!workerPool
